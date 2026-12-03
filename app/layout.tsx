@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { CartProvider } from "@/lib/cart-context";
+import { AuthProvider } from "@/lib/auth-context";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import CartDrawer from "@/components/CartDrawer";
@@ -23,10 +24,12 @@ export default function RootLayout({
     <html lang="vi">
       <body className={`${inter.variable} font-sans antialiased`}>
         <CartProvider>
-          <Navbar />
-          <main className="min-h-[60vh]">{children}</main>
-          <Footer />
-          <CartDrawer />
+          <AuthProvider>
+            <Navbar />
+            <main className="min-h-[60vh]">{children}</main>
+            <Footer />
+            <CartDrawer />
+          </AuthProvider>
         </CartProvider>
       </body>
     </html>

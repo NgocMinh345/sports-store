@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { useCart } from "@/lib/cart-context";
+import { useAuth } from "@/lib/auth-context";
 import { formatPrice } from "@/lib/data";
 
 const SHIPPING_FEE = 30000;
@@ -36,6 +37,7 @@ const generateOrderCode = () => {
 
 export default function CartPage() {
   const { items, subtotal, updateQuantity, removeItem, clearCart } = useCart();
+  const { requireAuth } = useAuth();
   const [promoCode, setPromoCode] = useState("");
   const [promoApplied, setPromoApplied] = useState(false);
   const [promoError, setPromoError] = useState("");
@@ -62,6 +64,12 @@ export default function CartPage() {
 
   const handleCheckout = () => {
     if (items.length === 0) return;
+    // Chưa đăng nhập thì mở modal đăng nhập thay vì cho qua bước QR/COD;
+    // đăng nhập xong sẽ tự chạy tiếp bước thanh toán đã chọn.
+    requireAuth("Đăng nhập để thanh toán", proceedCheckout);
+  };
+
+  const proceedCheckout = () => {
     const code = generateOrderCode();
     setOrderCode(code);
     setPaidTotal(total);

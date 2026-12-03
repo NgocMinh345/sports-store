@@ -6,6 +6,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import ProductCard from "@/components/ProductCard";
 import { useCart } from "@/lib/cart-context";
+import { useAuth } from "@/lib/auth-context";
 import {
   discountPercent,
   formatPrice,
@@ -15,6 +16,7 @@ import {
 
 export default function ProductDetail({ product }: { product: Product }) {
   const { addItem } = useCart();
+  const { requireAuth } = useAuth();
   const [selectedSize, setSelectedSize] = useState<string | null>(null);
   const [selectedColor, setSelectedColor] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
@@ -35,7 +37,11 @@ export default function ProductDetail({ product }: { product: Product }) {
       return;
     }
     setError("");
-    addItem(product, selectedSize, selectedColor, quantity);
+    // Chưa đăng nhập thì mở modal đăng nhập thay vì thêm giỏ;
+    // đăng nhập xong sẽ tự thêm món vừa bấm.
+    requireAuth("Đăng nhập để thêm vào giỏ hàng", () =>
+      addItem(product, selectedSize, selectedColor, quantity)
+    );
   };
 
   return (
