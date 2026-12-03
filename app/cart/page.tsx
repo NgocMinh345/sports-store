@@ -1,21 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { useCart } from "@/lib/cart-context";
 import { useAuth } from "@/lib/auth-context";
-import { getSession } from "@/lib/auth";
-import {
-  generateOrderCode,
-  saveOrder,
-  type Order,
-} from "@/lib/orders";
+import { createOrder } from "@/lib/orders";
 import { formatPrice } from "@/lib/data";
-
-const SHIPPING_FEE = 30000;
-const FREE_SHIPPING_THRESHOLD = 1000000;
+import {
+  FREE_SHIPPING_THRESHOLD,
+  SHIPPING_FEE,
+  VIETNAM_ADDRESSES,
+} from "@/lib/shop";
 
 type PaymentMethod = "momo" | "zalopay" | "cod";
 type CheckoutStep = "summary" | "qr" | "done";
@@ -36,85 +33,181 @@ const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   cod: "COD — Thanh toán khi nhận hàng",
 };
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export default function CartPage() {
   const { items, subtotal, updateQuantity, removeItem, clearCart } = useCart();
-  const { requireAuth } = useAuth();
+  const { user, requireAuth } = useAuth();
   const [promoCode, setPromoCode] = useState("");
   const [promoApplied, setPromoApplied] = useState(false);
+  const [promoDiscount, setPromoDiscount] = useState(0);
+  const [appliedCode, setAppliedCode] = useState("");
   const [promoError, setPromoError] = useState("");
+  const [promoLoading, setPromoLoading] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cod");
   const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>("summary");
   const [orderCode, setOrderCode] = useState("");
   const [paidTotal, setPaidTotal] = useState(0);
   const [paidMethod, setPaidMethod] = useState<PaymentMethod>("cod");
-  // Đơn chờ lưu: QR lưu khi bấm "Tôi đã chuyển khoản", COD lưu ngay.
-  const [pendingOrder, setPendingOrder] = useState<Order | null>(null);
+  const [placing, setPlacing] = useState(false);
+  const [checkoutError, setCheckoutError] = useState("");
+
+  // Thông tin giao hàng (lưu vào đơn trong DB)
+  const [customerName, setCustomerName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [address, setAddress] = useState("");
+  const [province, setProvince] = useState("");
+  const [district, setDistrict] = useState("");
+  const [ward, setWard] = useState("");
+  const [note, setNote] = useState("");
+  const [formError, setFormError] = useState("");
+
+  // Điền sẵn tên + email từ tài khoản đang đăng nhập.
+  useEffect(() => {
+    if (user) {
+      setCustomerName((v) => v || user.name);
+      setEmail((v) => v || user.email);
+    }
+  }, [user]);
+
+  const districts = useMemo(
+    () =>
+      VIETNAM_ADDRESSES.find((p) => p.province === province)?.districts ?? [],
+    [province]
+  );
+  const wards = useMemo(
+    () => districts.find((d) => d.name === district)?.wards ?? [],
+    [districts, district]
+  );
 
   const shipping =
     subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0 ? 0 : SHIPPING_FEE;
-  const discount = promoApplied ? Math.round(subtotal * 0.1) : 0;
+  const discount = promoApplied ? promoDiscount : 0;
   const total = subtotal + shipping - discount;
 
-  const applyPromo = () => {
-    if (promoCode.trim().toUpperCase() === "VELOCITY10") {
+  const validateVoucher = async (code: string, amount: number) => {
+    setPromoLoading(true);
+    try {
+      const res = await fetch("/api/vouchers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, subtotal: amount }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPromoApplied(false);
+        setPromoDiscount(0);
+        setPromoError(data?.error ?? "Mã giảm giá không hợp lệ.");
+        return false;
+      }
       setPromoApplied(true);
+      setPromoDiscount(data.discount ?? 0);
+      setAppliedCode(code.trim().toUpperCase());
       setPromoError("");
-    } else {
+      return true;
+    } catch {
       setPromoApplied(false);
-      setPromoError("Mã giảm giá không hợp lệ. Thử mã VELOCITY10.");
+      setPromoDiscount(0);
+      setPromoError("Không kiểm tra được mã. Thử lại sau.");
+      return false;
+    } finally {
+      setPromoLoading(false);
     }
+  };
+
+  const applyPromo = () => {
+    const code = promoCode.trim();
+    if (!code) {
+      setPromoError("Vui lòng nhập mã giảm giá.");
+      return;
+    }
+    void validateVoucher(code, subtotal);
+  };
+
+  // Giỏ thay đổi thì kiểm tra lại mã đã áp (ngưỡng đơn có thể đổi).
+  useEffect(() => {
+    if (promoApplied && appliedCode) {
+      void validateVoucher(appliedCode, subtotal);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtotal]);
+
+  const validateDeliveryForm = (): boolean => {
+    const digits = phone.replace(/\D/g, "");
+    if (!customerName.trim()) {
+      setFormError("Vui lòng nhập họ tên người nhận.");
+      return false;
+    }
+    if (digits.length < 9 || digits.length > 11) {
+      setFormError("Số điện thoại không hợp lệ (9–11 chữ số).");
+      return false;
+    }
+    if (!EMAIL_RE.test(email.trim())) {
+      setFormError("Email không hợp lệ.");
+      return false;
+    }
+    if (!address.trim()) {
+      setFormError("Vui lòng nhập địa chỉ (số nhà, tên đường).");
+      return false;
+    }
+    if (!province || !district || !ward) {
+      setFormError("Vui lòng chọn tỉnh/thành, quận/huyện và phường/xã.");
+      return false;
+    }
+    setFormError("");
+    return true;
   };
 
   const handleCheckout = () => {
     if (items.length === 0) return;
+    if (!validateDeliveryForm()) return;
     // Chưa đăng nhập thì mở modal đăng nhập thay vì cho qua bước QR/COD;
     // đăng nhập xong sẽ tự chạy tiếp bước thanh toán đã chọn.
-    requireAuth("Đăng nhập để thanh toán", proceedCheckout);
+    requireAuth("Đăng nhập để thanh toán", () => void proceedCheckout());
   };
 
-  const proceedCheckout = () => {
-    const code = generateOrderCode();
-    setOrderCode(code);
-    setPaidTotal(total);
-    setPaidMethod(paymentMethod);
-    // Chụp nhanh đơn hàng trước khi giỏ bị làm trống, để lưu vào
-    // lịch sử đơn hàng (localStorage, theo email đang đăng nhập).
-    const order: Order = {
-      id: code,
-      email: getSession()?.email ?? "",
-      createdAt: new Date().toISOString(),
+  const proceedCheckout = async () => {
+    setPlacing(true);
+    setCheckoutError("");
+    const result = await createOrder({
       items: items.map((i) => ({
         productId: i.product.id,
-        name: i.product.name,
         color: i.color,
         size: i.size,
         quantity: i.quantity,
-        price: i.product.price,
-        image: i.product.image,
       })),
-      subtotal,
-      discount,
-      shipping,
-      total,
-      method: paymentMethod,
-      status: paymentMethod === "cod" ? "Đã đặt" : "Đã thanh toán",
-    };
-    setPendingOrder(order);
+      voucherCode: promoApplied ? appliedCode : undefined,
+      paymentMethod,
+      customerName: customerName.trim(),
+      phone: phone.trim(),
+      email: email.trim(),
+      address: address.trim(),
+      province,
+      district,
+      ward,
+      note: note.trim(),
+    });
+    setPlacing(false);
+    if (!result.ok || !result.orderCode) {
+      setCheckoutError(result.error ?? "Đặt hàng thất bại. Vui lòng thử lại.");
+      return;
+    }
+    setOrderCode(result.orderCode);
+    setPaidTotal(result.total ?? total);
+    setPaidMethod(paymentMethod);
     if (paymentMethod === "cod") {
-      // COD: đặt hàng ngay, lưu đơn rồi làm trống giỏ
-      saveOrder(order);
+      // COD: đặt hàng xong ngay, làm trống giỏ
       setCheckoutStep("done");
       clearCart();
     } else {
-      // MoMo / ZaloPay: sang bước quét mã QR, lưu đơn khi người dùng
-      // bấm "Tôi đã chuyển khoản"
+      // MoMo / ZaloPay: sang bước quét mã QR (đơn đã tạo + trừ kho ở server);
+      // bấm "Tôi đã chuyển khoản" để sang màn hoàn tất.
       setCheckoutStep("qr");
     }
   };
 
   const confirmQrPayment = () => {
-    // Người dùng xác nhận đã chuyển khoản sau khi quét mã
-    if (pendingOrder) saveOrder(pendingOrder);
     setCheckoutStep("done");
     clearCart();
   };
@@ -122,7 +215,7 @@ export default function CartPage() {
   // QR DEMO phía frontend: mã QR chỉ mã hóa chuỗi text gồm tên shop,
   // mã đơn, số tiền và phương thức. Thu tiền thật cần tài khoản merchant
   // MoMo/ZaloPay và backend tạo + ký giao dịch (MoMo payment API /
-  // ZaloPay order API) — chưa có trong bản demo này.
+  // ZaloPay order API) — chưa có trong bản động này.
   const qrPayload = `VELOCITY|ORDER:${orderCode}|AMOUNT:${total}|METHOD:${paymentMethod.toUpperCase()}`;
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=8&data=${encodeURIComponent(
     qrPayload
@@ -207,10 +300,9 @@ export default function CartPage() {
           </span>
           <h1 className="mt-6 text-3xl font-black">Đặt hàng thành công!</h1>
           <p className="mt-3 text-ink-muted">
-            Cảm ơn bạn đã mua sắm tại VELOCITY. Đây là bản demo nên đơn hàng
-            không được gửi đi thật — nhưng đơn đã được lưu vào lịch sử đơn
-            hàng trên trình duyệt của bạn, và giỏ hàng đã được làm trống như
-            một đơn hàng thật.
+            Cảm ơn bạn đã mua sắm tại VELOCITY. Đơn hàng đã được lưu vào hệ
+            thống — bạn có thể xem lại trong lịch sử đơn hàng, và giỏ hàng đã
+            được làm trống.
           </p>
 
           <div className="mx-auto mt-6 max-w-sm space-y-2 rounded-2xl border border-neutral-100 bg-white p-5 text-left text-sm shadow-card">
@@ -286,99 +378,245 @@ export default function CartPage() {
       </p>
 
       <div className="mt-8 grid gap-8 lg:grid-cols-3">
-        {/* Danh sách sản phẩm */}
-        <ul className="space-y-4 lg:col-span-2">
-          <AnimatePresence>
-            {items.map((item) => {
-              const key = `${item.product.id}-${item.size}-${item.color}`;
-              return (
-                <motion.li
-                  key={key}
-                  layout
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, x: -40 }}
-                  className="flex gap-4 rounded-2xl border border-neutral-100 bg-white p-4 shadow-card"
-                >
-                  <Link
-                    href={`/products/${item.product.id}`}
-                    className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-neutral-100 sm:h-28 sm:w-28"
+        <div className="space-y-8 lg:col-span-2">
+          {/* Danh sách sản phẩm */}
+          <ul className="space-y-4">
+            <AnimatePresence>
+              {items.map((item) => {
+                const key = `${item.product.id}-${item.size}-${item.color}`;
+                return (
+                  <motion.li
+                    key={key}
+                    layout
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, x: -40 }}
+                    className="flex gap-4 rounded-2xl border border-neutral-100 bg-white p-4 shadow-card"
                   >
-                    <Image
-                      src={item.product.image}
-                      alt={item.product.name}
-                      fill
-                      sizes="112px"
-                      className="object-cover"
-                    />
-                  </Link>
-                  <div className="flex flex-1 flex-col">
                     <Link
                       href={`/products/${item.product.id}`}
-                      className="font-bold leading-snug hover:text-brand"
+                      className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-neutral-100 sm:h-28 sm:w-28"
                     >
-                      {item.product.name}
+                      <Image
+                        src={item.product.image}
+                        alt={item.product.name}
+                        fill
+                        sizes="112px"
+                        className="object-cover"
+                      />
                     </Link>
-                    <p className="mt-1 text-sm text-ink-muted">
-                      {item.color} / Size {item.size}
-                    </p>
-                    <p className="mt-1 text-sm font-semibold">
-                      {formatPrice(item.product.price)}
-                    </p>
-                    <div className="mt-auto flex items-center justify-between pt-3">
-                      <div className="flex items-center rounded-full border">
-                        <button
-                          onClick={() =>
-                            updateQuantity(
-                              item.product.id,
-                              item.size,
-                              item.color,
-                              item.quantity - 1
-                            )
-                          }
-                          className="px-3 py-1.5 text-sm font-bold"
-                          aria-label="Giảm số lượng"
-                        >
-                          −
-                        </button>
-                        <span className="w-7 text-center text-sm font-semibold">
-                          {item.quantity}
-                        </span>
-                        <button
-                          onClick={() =>
-                            updateQuantity(
-                              item.product.id,
-                              item.size,
-                              item.color,
-                              item.quantity + 1
-                            )
-                          }
-                          className="px-3 py-1.5 text-sm font-bold"
-                          aria-label="Tăng số lượng"
-                        >
-                          +
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-4">
-                        <span className="font-black">
-                          {formatPrice(item.product.price * item.quantity)}
-                        </span>
-                        <button
-                          onClick={() =>
-                            removeItem(item.product.id, item.size, item.color)
-                          }
-                          className="text-sm text-ink-muted underline hover:text-brand"
-                        >
-                          Xóa
-                        </button>
+                    <div className="flex flex-1 flex-col">
+                      <Link
+                        href={`/products/${item.product.id}`}
+                        className="font-bold leading-snug hover:text-brand"
+                      >
+                        {item.product.name}
+                      </Link>
+                      <p className="mt-1 text-sm text-ink-muted">
+                        {item.color} / Size {item.size}
+                      </p>
+                      <p className="mt-1 text-sm font-semibold">
+                        {formatPrice(item.product.price)}
+                      </p>
+                      <div className="mt-auto flex items-center justify-between pt-3">
+                        <div className="flex items-center rounded-full border">
+                          <button
+                            onClick={() =>
+                              updateQuantity(
+                                item.product.id,
+                                item.size,
+                                item.color,
+                                item.quantity - 1
+                              )
+                            }
+                            className="px-3 py-1.5 text-sm font-bold"
+                            aria-label="Giảm số lượng"
+                          >
+                            −
+                          </button>
+                          <span className="w-7 text-center text-sm font-semibold">
+                            {item.quantity}
+                          </span>
+                          <button
+                            onClick={() =>
+                              updateQuantity(
+                                item.product.id,
+                                item.size,
+                                item.color,
+                                item.quantity + 1
+                              )
+                            }
+                            className="px-3 py-1.5 text-sm font-bold"
+                            aria-label="Tăng số lượng"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-4">
+                          <span className="font-black">
+                            {formatPrice(item.product.price * item.quantity)}
+                          </span>
+                          <button
+                            onClick={() =>
+                              removeItem(item.product.id, item.size, item.color)
+                            }
+                            className="text-sm text-ink-muted underline hover:text-brand"
+                          >
+                            Xóa
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </motion.li>
-              );
-            })}
-          </AnimatePresence>
-        </ul>
+                  </motion.li>
+                );
+              })}
+            </AnimatePresence>
+          </ul>
+
+          {/* Thông tin giao hàng */}
+          <section className="rounded-2xl border border-neutral-100 bg-white p-6 shadow-card">
+            <h2 className="text-lg font-black">Thông tin giao hàng</h2>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="ship-name" className="text-sm font-bold">
+                  Họ và tên
+                </label>
+                <input
+                  id="ship-name"
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="Nguyễn Văn A"
+                  autoComplete="name"
+                  className="mt-1.5 w-full rounded-xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-brand"
+                />
+              </div>
+              <div>
+                <label htmlFor="ship-phone" className="text-sm font-bold">
+                  Số điện thoại
+                </label>
+                <input
+                  id="ship-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="0901234567"
+                  autoComplete="tel"
+                  className="mt-1.5 w-full rounded-xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-brand"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="ship-email" className="text-sm font-bold">
+                  Email
+                </label>
+                <input
+                  id="ship-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="ban@email.com"
+                  autoComplete="email"
+                  className="mt-1.5 w-full rounded-xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-brand"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="ship-address" className="text-sm font-bold">
+                  Địa chỉ (số nhà, tên đường)
+                </label>
+                <input
+                  id="ship-address"
+                  type="text"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="123 Nguyễn Huệ"
+                  autoComplete="street-address"
+                  className="mt-1.5 w-full rounded-xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-brand"
+                />
+              </div>
+              <div>
+                <label htmlFor="ship-province" className="text-sm font-bold">
+                  Tỉnh / Thành phố
+                </label>
+                <select
+                  id="ship-province"
+                  value={province}
+                  onChange={(e) => {
+                    setProvince(e.target.value);
+                    setDistrict("");
+                    setWard("");
+                  }}
+                  className="mt-1.5 w-full rounded-xl border border-neutral-300 bg-white px-4 py-3 text-sm outline-none focus:border-brand"
+                >
+                  <option value="">Chọn tỉnh / thành phố</option>
+                  {VIETNAM_ADDRESSES.map((p) => (
+                    <option key={p.province} value={p.province}>
+                      {p.province}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="ship-district" className="text-sm font-bold">
+                  Quận / Huyện
+                </label>
+                <select
+                  id="ship-district"
+                  value={district}
+                  onChange={(e) => {
+                    setDistrict(e.target.value);
+                    setWard("");
+                  }}
+                  disabled={!province}
+                  className="mt-1.5 w-full rounded-xl border border-neutral-300 bg-white px-4 py-3 text-sm outline-none focus:border-brand disabled:opacity-50"
+                >
+                  <option value="">Chọn quận / huyện</option>
+                  {districts.map((d) => (
+                    <option key={d.name} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="ship-ward" className="text-sm font-bold">
+                  Phường / Xã
+                </label>
+                <select
+                  id="ship-ward"
+                  value={ward}
+                  onChange={(e) => setWard(e.target.value)}
+                  disabled={!district}
+                  className="mt-1.5 w-full rounded-xl border border-neutral-300 bg-white px-4 py-3 text-sm outline-none focus:border-brand disabled:opacity-50"
+                >
+                  <option value="">Chọn phường / xã</option>
+                  {wards.map((w) => (
+                    <option key={w} value={w}>
+                      {w}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="ship-note" className="text-sm font-bold">
+                  Ghi chú đơn hàng (tùy chọn)
+                </label>
+                <input
+                  id="ship-note"
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Ví dụ: giao giờ hành chính"
+                  className="mt-1.5 w-full rounded-xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-brand"
+                />
+              </div>
+            </div>
+            {formError && (
+              <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-brand">
+                {formError}
+              </p>
+            )}
+          </section>
+        </div>
 
         {/* Tóm tắt đơn hàng */}
         <aside className="h-fit rounded-2xl border border-neutral-100 bg-white p-6 shadow-card lg:sticky lg:top-32">
@@ -394,14 +632,15 @@ export default function CartPage() {
             />
             <button
               onClick={applyPromo}
-              className="shrink-0 rounded-full bg-ink px-5 py-2.5 text-sm font-bold text-white hover:bg-brand"
+              disabled={promoLoading}
+              className="shrink-0 rounded-full bg-ink px-5 py-2.5 text-sm font-bold text-white hover:bg-brand disabled:opacity-60"
             >
-              Áp dụng
+              {promoLoading ? "Đang kiểm..." : "Áp dụng"}
             </button>
           </div>
           {promoApplied && (
             <p className="mt-2 text-sm font-semibold text-green-600">
-              Đã áp dụng mã VELOCITY10 — giảm 10%.
+              Đã áp dụng mã {appliedCode} — giảm {formatPrice(promoDiscount)}.
             </p>
           )}
           {promoError && (
@@ -415,7 +654,7 @@ export default function CartPage() {
             </div>
             {discount > 0 && (
               <div className="flex justify-between text-green-600">
-                <span>Giảm giá (10%)</span>
+                <span>Giảm giá ({appliedCode})</span>
                 <span className="font-semibold">−{formatPrice(discount)}</span>
               </div>
             )}
@@ -478,15 +717,23 @@ export default function CartPage() {
 
           <button
             onClick={handleCheckout}
-            className="mt-6 w-full rounded-full bg-brand py-3.5 text-sm font-bold uppercase tracking-wide text-white transition-colors hover:bg-brand-dark"
+            disabled={placing}
+            className="mt-6 w-full rounded-full bg-brand py-3.5 text-sm font-bold uppercase tracking-wide text-white transition-colors hover:bg-brand-dark disabled:opacity-60"
           >
-            {paymentMethod === "cod"
-              ? "Đặt hàng"
-              : "Thanh toán bằng QR"}
+            {placing
+              ? "Đang đặt hàng..."
+              : paymentMethod === "cod"
+                ? "Đặt hàng"
+                : "Thanh toán bằng QR"}
           </button>
+          {checkoutError && (
+            <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-brand">
+              {checkoutError}
+            </p>
+          )}
           <p className="mt-3 text-center text-xs text-ink-muted">
-            Bản demo — không trừ tiền thật. Mã QR MoMo/ZaloPay chỉ để minh
-            họa, chưa kết nối cổng thanh toán thật.
+            Đơn hàng được lưu vào hệ thống và trừ kho ngay khi đặt. Mã QR
+            MoMo/ZaloPay chỉ để minh họa, chưa kết nối cổng thanh toán thật.
           </p>
         </aside>
       </div>

@@ -1,6 +1,5 @@
-// Lịch sử đơn hàng lưu localStorage (demo frontend, chưa có backend).
-// Mỗi đơn gắn với email tài khoản đang đăng nhập, tài khoản khác
-// đăng nhập sẽ chỉ thấy đơn của mình.
+// Lịch sử đơn hàng — đọc/ghi qua API route /api/orders (database thật).
+// Đơn chỉ lưu ở server; client không bao giờ tự ghi vào bảng orders.
 
 export type OrderMethod = "momo" | "zalopay" | "cod";
 
@@ -15,8 +14,8 @@ export interface OrderItem {
 }
 
 export interface Order {
-  id: string;
-  email: string;
+  id: string; // mã đơn hiển thị, dạng VEL-YYYYMMDD-XXXX
+  uuid: string;
   createdAt: string; // ISO string
   items: OrderItem[];
   subtotal: number;
@@ -25,9 +24,15 @@ export interface Order {
   total: number;
   method: OrderMethod;
   status: string;
+  customerName: string;
+  phone: string;
+  email: string;
+  address: string;
+  province: string;
+  district: string;
+  ward: string;
+  note: string;
 }
-
-const ORDERS_KEY = "velocity-orders";
 
 export const ORDER_METHOD_LABELS: Record<OrderMethod, string> = {
   momo: "MoMo (quét mã QR)",
@@ -35,42 +40,77 @@ export const ORDER_METHOD_LABELS: Record<OrderMethod, string> = {
   cod: "COD — Thanh toán khi nhận hàng",
 };
 
-/** Mã đơn dạng VEL-YYYYMMDD-XXXX (ngày + 4 số ngẫu nhiên). */
-export function generateOrderCode(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  return `VEL-${y}${m}${d}-${rand}`;
+export const ORDER_STATUSES = [
+  "Đã đặt",
+  "Đang giao",
+  "Hoàn thành",
+  "Đã hủy",
+] as const;
+
+export interface CreateOrderInput {
+  items: {
+    productId: string;
+    color: string;
+    size: string;
+    quantity: number;
+  }[];
+  voucherCode?: string;
+  paymentMethod: OrderMethod;
+  customerName: string;
+  phone: string;
+  email: string;
+  address: string;
+  province: string;
+  district: string;
+  ward: string;
+  note?: string;
 }
 
-function readAllOrders(): Order[] {
+/** Gửi đơn lên server: kiểm tra kho + voucher ở server rồi mới ghi DB. */
+export async function createOrder(
+  input: CreateOrderInput
+): Promise<{ ok: boolean; orderCode?: string; total?: number; error?: string }> {
   try {
-    const raw = localStorage.getItem(ORDERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as Order[];
-    return Array.isArray(parsed) ? parsed : [];
+    const res = await fetch("/api/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data?.error ?? "Đặt hàng thất bại." };
+    }
+    return { ok: true, orderCode: data.orderCode, total: data.total };
   } catch {
-    return [];
+    return { ok: false, error: "Không kết nối được tới máy chủ. Thử lại sau." };
   }
 }
 
-/** Lưu một đơn hàng mới (thêm lên đầu danh sách). */
-export function saveOrder(order: Order): void {
+/** Đơn của tài khoản đang đăng nhập, mới nhất trước. */
+export async function getMyOrders(): Promise<{
+  ok: boolean;
+  orders: Order[];
+  configured: boolean;
+  error?: string;
+}> {
   try {
-    const all = readAllOrders();
-    all.unshift(order);
-    localStorage.setItem(ORDERS_KEY, JSON.stringify(all));
+    const res = await fetch("/api/orders");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        orders: [],
+        configured: data?.configured !== false,
+        error: data?.error ?? "Không tải được đơn hàng.",
+      };
+    }
+    return { ok: true, orders: data.orders ?? [], configured: true };
   } catch {
-    // localStorage bị chặn thì bỏ qua
+    return {
+      ok: false,
+      orders: [],
+      configured: true,
+      error: "Không kết nối được tới máy chủ. Thử lại sau.",
+    };
   }
-}
-
-/** Đơn của một email, mới nhất trước. */
-export function getOrdersByEmail(email: string): Order[] {
-  const normalized = email.trim().toLowerCase();
-  return readAllOrders().filter(
-    (o) => o.email.trim().toLowerCase() === normalized
-  );
 }

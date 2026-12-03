@@ -1,119 +1,114 @@
-// Quản lý tài khoản mock phía client (demo frontend, chưa có backend).
-// Tài khoản đăng ký và phiên đăng nhập đều lưu trong localStorage.
+// Đăng nhập/đăng ký thật bằng Supabase Auth (email + mật khẩu).
+// Tài khoản và phiên đăng nhập nằm trong Supabase (auth.users + cookie),
+// KHÔNG còn lưu trong localStorage như bản demo cũ.
 //
-// CẢNH BÁO BẢO MẬT: mật khẩu đang lưu dạng text thuần chỉ để demo.
-// Bản thật phải dùng backend + hash mật khẩu (bcrypt/argon2), không bao giờ
-// lưu mật khẩu dạng text thuần ở client hay server.
+// Lưu ý: Supabase mặc định yêu cầu xác nhận email. Xem DYNAMIC_SETUP.md
+// để tắt "Confirm email" nếu muốn đăng ký xong đăng nhập được ngay.
 
-export interface Account {
-  name: string;
-  email: string;
-  password: string;
-}
+import {
+  getSupabaseBrowserClient,
+  isSupabaseConfigured,
+} from "@/lib/supabase/client";
 
 export interface SessionUser {
+  id: string;
   name: string;
   email: string;
 }
 
-const ACCOUNTS_KEY = "velocity-accounts";
-const SESSION_KEY = "velocity-user";
+const NOT_CONFIGURED =
+  "Chưa cấu hình database. Làm theo hướng dẫn trong DYNAMIC_SETUP.md để tạo project Supabase và điền biến môi trường.";
 
-/** Tên sự kiện phát ra mỗi khi phiên đăng nhập thay đổi (đăng nhập/đăng xuất). */
-export const AUTH_EVENT = "velocity-auth";
-
-function readAccounts(): Account[] {
-  try {
-    const raw = localStorage.getItem(ACCOUNTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as Account[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+function mapAuthError(message: string): string {
+  const m = message.toLowerCase();
+  if (m.includes("invalid login credentials")) {
+    return "Email hoặc mật khẩu không đúng. Vui lòng thử lại.";
   }
+  if (m.includes("user already registered") || m.includes("already exists")) {
+    return "Email này đã được đăng ký. Hãy đăng nhập.";
+  }
+  if (m.includes("email not confirmed")) {
+    return "Email chưa được xác nhận. Hãy kiểm tra hộp thư của bạn.";
+  }
+  if (m.includes("password should be at least")) {
+    return "Mật khẩu phải có ít nhất 6 ký tự.";
+  }
+  if (m.includes("rate limit")) {
+    return "Bạn thao tác quá nhanh. Hãy đợi một lát rồi thử lại.";
+  }
+  return message || "Đã xảy ra lỗi. Vui lòng thử lại.";
 }
 
-function writeAccounts(accounts: Account[]): void {
-  try {
-    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-  } catch {
-    // localStorage bị chặn thì bỏ qua
-  }
+export function getAuthErrorMessage(error: { message?: string } | null): string {
+  if (!error) return "";
+  return mapAuthError(error.message ?? "");
 }
 
-/** Đăng ký tài khoản mới. Thất bại nếu email đã được đăng ký trước đó. */
-export function registerAccount(
+/** Đăng ký tài khoản mới. Thành công ngay nếu Supabase tắt xác nhận email. */
+export async function signUpWithEmail(
   name: string,
   email: string,
   password: string
-): { ok: boolean; error?: string } {
-  const normalizedEmail = email.trim().toLowerCase();
-  const accounts = readAccounts();
-  if (
-    accounts.some((a) => a.email.toLowerCase() === normalizedEmail)
-  ) {
-    return {
-      ok: false,
-      error: "Email này đã được đăng ký. Hãy đăng nhập.",
-    };
-  }
-  accounts.push({ name: name.trim(), email: normalizedEmail, password });
-  writeAccounts(accounts);
+): Promise<{ ok: boolean; needsConfirmation?: boolean; error?: string }> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return { ok: false, error: NOT_CONFIGURED };
+  const { data, error } = await supabase.auth.signUp({
+    email: email.trim().toLowerCase(),
+    password,
+    options: { data: { display_name: name.trim() } },
+  });
+  if (error) return { ok: false, error: mapAuthError(error.message) };
+  // Không có session trả về = Supabase đang bắt xác nhận email.
+  if (!data.session) return { ok: true, needsConfirmation: true };
   return { ok: true };
 }
 
-/**
- * Đăng nhập. Chỉ thành công khi email đã đăng ký và đúng mật khẩu
- * của tài khoản đó.
- */
-export function loginAccount(
+/** Đăng nhập bằng email + mật khẩu. */
+export async function signInWithEmail(
   email: string,
   password: string
-): { ok: boolean; user?: SessionUser; error?: string } {
-  const normalizedEmail = email.trim().toLowerCase();
-  const account = readAccounts().find(
-    (a) => a.email.toLowerCase() === normalizedEmail
+): Promise<{ ok: boolean; user?: SessionUser; error?: string }> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return { ok: false, error: NOT_CONFIGURED };
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: email.trim().toLowerCase(),
+    password,
+  });
+  if (error || !data.user) {
+    return { ok: false, error: mapAuthError(error?.message ?? "") };
+  }
+  const meta = data.user.user_metadata as Record<string, unknown> | null;
+  const displayName =
+    typeof meta?.display_name === "string" && meta.display_name
+      ? meta.display_name
+      : data.user.email?.split("@")[0] ?? "";
+  return {
+    ok: true,
+    user: { id: data.user.id, name: displayName, email: data.user.email ?? "" },
+  };
+}
+
+/** Đăng xuất (xóa session Supabase trong cookie). */
+export async function signOut(): Promise<void> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return;
+  await supabase.auth.signOut();
+}
+
+/** Gửi email đặt lại mật khẩu (link Supabase mặc định). */
+export async function requestPasswordReset(
+  email: string
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return { ok: false, error: NOT_CONFIGURED };
+  const { error } = await supabase.auth.resetPasswordForEmail(
+    email.trim().toLowerCase(),
+    { redirectTo: `${window.location.origin}/login` }
   );
-  if (!account) {
-    return {
-      ok: false,
-      error: "Email chưa được đăng ký. Hãy đăng ký tài khoản trước.",
-    };
-  }
-  if (account.password !== password) {
-    return { ok: false, error: "Mật khẩu không đúng. Vui lòng thử lại." };
-  }
-  const user: SessionUser = { name: account.name, email: account.email };
-  saveSession(user);
-  return { ok: true, user };
+  if (error) return { ok: false, error: mapAuthError(error.message) };
+  return { ok: true };
 }
 
-/** Lưu phiên đăng nhập và báo cho Navbar cập nhật. */
-export function saveSession(user: SessionUser): void {
-  try {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-  } catch {
-    // localStorage bị chặn thì bỏ qua
-  }
-  window.dispatchEvent(new Event(AUTH_EVENT));
-}
-
-/** Đọc phiên đăng nhập hiện tại (null nếu chưa đăng nhập). */
-export function getSession(): SessionUser | null {
-  try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    return raw ? (JSON.parse(raw) as SessionUser) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Đăng xuất: xóa phiên và báo cho Navbar cập nhật. */
-export function logout(): void {
-  try {
-    localStorage.removeItem(SESSION_KEY);
-  } catch {
-    // localStorage bị chặn thì bỏ qua
-  }
-  window.dispatchEvent(new Event(AUTH_EVENT));
+export function isAuthConfigured(): boolean {
+  return isSupabaseConfigured();
 }

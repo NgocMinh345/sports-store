@@ -38,7 +38,13 @@ export default function Reviews({ product }: { product: Product }) {
   // HTML client khác HTML server và gây lỗi hydration của React.
   const [reviews, setReviews] = useState<UserReview[]>([]);
   useEffect(() => {
-    setReviews(getReviews(product.id));
+    let alive = true;
+    void getReviews(product.id).then((list) => {
+      if (alive) setReviews(list);
+    });
+    return () => {
+      alive = false;
+    };
   }, [product.id]);
   const [rating, setRating] = useState(5);
   const [text, setText] = useState("");
@@ -59,14 +65,15 @@ export default function Reviews({ product }: { product: Product }) {
     // Chưa đăng nhập thì mở modal đăng nhập; đăng nhập xong sẽ tự gửi
     // đánh giá vừa viết.
     requireAuth("Đăng nhập để viết đánh giá", () => {
-      const review = addReview(product.id, rating, text);
-      if (review) {
-        setReviews(getReviews(product.id));
-        setText("");
-        setRating(5);
-        setError("");
-        setJustSent(true);
-      }
+      void addReview(product.id, rating, text).then((review) => {
+        if (review) {
+          void getReviews(product.id).then(setReviews);
+          setText("");
+          setRating(5);
+          setError("");
+          setJustSent(true);
+        }
+      });
     });
   };
 

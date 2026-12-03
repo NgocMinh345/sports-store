@@ -5,10 +5,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAuth } from "@/lib/auth-context";
-import { AUTH_EVENT, getSession } from "@/lib/auth";
 import {
   ORDER_METHOD_LABELS,
-  getOrdersByEmail,
+  getMyOrders,
   type Order,
 } from "@/lib/orders";
 import { formatPrice } from "@/lib/data";
@@ -28,24 +27,51 @@ function formatDateTime(iso: string): string {
 }
 
 export default function OrdersPage() {
-  const { requireAuth } = useAuth();
-  const [email, setEmail] = useState<string | null>(null);
+  const { user, loading, configured, requireAuth } = useAuth();
   const [orders, setOrders] = useState<Order[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [fetching, setFetching] = useState(false);
 
-  const load = useCallback(() => {
-    const session = getSession();
-    setEmail(session?.email ?? null);
-    setOrders(session ? getOrdersByEmail(session.email) : []);
+  const load = useCallback(async () => {
+    setFetching(true);
+    const result = await getMyOrders();
+    setFetching(false);
+    if (result.ok) {
+      setOrders(result.orders);
+      setError("");
+    } else {
+      setOrders([]);
+      setError(result.error ?? "Không tải được đơn hàng.");
+    }
   }, []);
 
   useEffect(() => {
-    load();
-    window.addEventListener(AUTH_EVENT, load);
-    return () => window.removeEventListener(AUTH_EVENT, load);
-  }, [load]);
+    if (user) void load();
+  }, [user, load]);
 
-  if (!email) {
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-20 text-center sm:px-6">
+        <p className="text-sm text-ink-muted">Đang tải...</p>
+      </div>
+    );
+  }
+
+  if (!configured) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-20 text-center sm:px-6">
+        <span className="text-6xl">📦</span>
+        <h1 className="mt-6 text-3xl font-black">Lịch sử đơn hàng</h1>
+        <p className="mt-3 text-ink-muted">
+          Chưa cấu hình database — đơn hàng sẽ hiện ở đây sau khi làm theo
+          hướng dẫn trong DYNAMIC_SETUP.md.
+        </p>
+      </div>
+    );
+  }
+
+  if (!user) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-20 text-center sm:px-6">
         <span className="text-6xl">📦</span>
@@ -55,7 +81,7 @@ export default function OrdersPage() {
         </p>
         <button
           onClick={() =>
-            requireAuth("Đăng nhập để xem lịch sử đơn hàng", load)
+            requireAuth("Đăng nhập để xem lịch sử đơn hàng", () => void load())
           }
           className="mt-8 inline-block rounded-full bg-brand px-8 py-3.5 text-sm font-bold text-white transition-colors hover:bg-brand-dark"
         >
@@ -69,12 +95,19 @@ export default function OrdersPage() {
     <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8">
       <h1 className="text-3xl font-black sm:text-4xl">Lịch sử đơn hàng</h1>
       <p className="mt-2 text-sm text-ink-muted">
-        {orders.length === 0
-          ? "Bạn chưa có đơn hàng nào."
-          : `${orders.length} đơn hàng — mới nhất trước.`}
+        {fetching
+          ? "Đang tải đơn hàng..."
+          : orders.length === 0
+            ? "Bạn chưa có đơn hàng nào."
+            : `${orders.length} đơn hàng — mới nhất trước.`}
       </p>
+      {error && (
+        <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-brand">
+          {error}
+        </p>
+      )}
 
-      {orders.length === 0 ? (
+      {orders.length === 0 && !fetching ? (
         <div className="mt-10 rounded-2xl border border-neutral-100 bg-white p-8 text-center shadow-card">
           <p className="text-lg font-bold">Chưa có đơn hàng nào</p>
           <p className="mt-2 text-sm text-ink-muted">
@@ -165,6 +198,25 @@ export default function OrdersPage() {
                         ))}
                       </ul>
                       <div className="mt-4 space-y-1 border-t pt-3 text-sm">
+                        <div className="flex justify-between">
+                          <span className="text-ink-muted">Người nhận</span>
+                          <span className="font-semibold">
+                            {order.customerName} — {order.phone}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-4">
+                          <span className="shrink-0 text-ink-muted">Giao tới</span>
+                          <span className="text-right font-semibold">
+                            {order.address}, {order.ward}, {order.district},{" "}
+                            {order.province}
+                          </span>
+                        </div>
+                        {order.note && (
+                          <div className="flex justify-between gap-4">
+                            <span className="shrink-0 text-ink-muted">Ghi chú</span>
+                            <span className="text-right font-semibold">{order.note}</span>
+                          </div>
+                        )}
                         <div className="flex justify-between">
                           <span className="text-ink-muted">Tạm tính</span>
                           <span className="font-semibold">

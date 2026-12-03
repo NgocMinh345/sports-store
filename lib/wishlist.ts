@@ -1,50 +1,70 @@
-// Sản phẩm yêu thích lưu localStorage, theo từng tài khoản đăng nhập.
-// Dạng lưu: { [email]: productId[] }.
+// Sản phẩm yêu thích — lưu trong bảng wishlist_items (database thật).
+// Mọi thao tác đều qua Supabase client, RLS chỉ cho xem/sửa hàng của mình.
 
-const WISHLIST_KEY = "velocity-wishlist";
+import {
+  getSupabaseBrowserClient,
+  isSupabaseConfigured,
+} from "@/lib/supabase/client";
 
-/** Tên sự kiện phát ra mỗi khi danh sách yêu thích thay đổi. */
-export const WISHLIST_EVENT = "velocity-wishlist";
-
-function readAll(): Record<string, string[]> {
-  try {
-    const raw = localStorage.getItem(WISHLIST_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, string[]>;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
+export function isWishlistConfigured(): boolean {
+  return isSupabaseConfigured();
 }
 
-function writeAll(all: Record<string, string[]>): void {
-  try {
-    localStorage.setItem(WISHLIST_KEY, JSON.stringify(all));
-    window.dispatchEvent(new Event(WISHLIST_EVENT));
-  } catch {
-    // localStorage bị chặn thì bỏ qua
-  }
+export async function getWishlistIds(): Promise<string[]> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from("wishlist_items")
+    .select("product_id")
+    .order("created_at", { ascending: false });
+  if (error || !data) return [];
+  return data.map((row) => row.product_id as string);
 }
 
-export function getWishlist(email: string): string[] {
-  const all = readAll();
-  const list = all[email.trim().toLowerCase()];
-  return Array.isArray(list) ? list : [];
-}
-
-export function isWishlisted(email: string, productId: string): boolean {
-  return getWishlist(email).includes(productId);
+export async function isWishlistedInDb(productId: string): Promise<boolean> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return false;
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return false;
+  const { data } = await supabase
+    .from("wishlist_items")
+    .select("product_id")
+    .eq("user_id", user.id)
+    .eq("product_id", productId)
+    .maybeSingle();
+  return Boolean(data);
 }
 
 /** Bấm tim: chưa có thì thêm, có rồi thì bỏ. Trả về trạng thái mới. */
-export function toggleWishlist(email: string, productId: string): boolean {
-  const key = email.trim().toLowerCase();
-  const all = readAll();
-  const list = getWishlist(key);
-  const exists = list.includes(productId);
-  all[key] = exists
-    ? list.filter((id) => id !== productId)
-    : [...list, productId];
-  writeAll(all);
-  return !exists;
+export async function toggleWishlistInDb(
+  productId: string
+): Promise<boolean | null> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return null;
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return null;
+
+  const { data: existing } = await supabase
+    .from("wishlist_items")
+    .select("product_id")
+    .eq("user_id", user.id)
+    .eq("product_id", productId)
+    .maybeSingle();
+
+  if (existing) {
+    const { error } = await supabase
+      .from("wishlist_items")
+      .delete()
+      .eq("user_id", user.id)
+      .eq("product_id", productId);
+    return error ? null : false;
+  }
+  const { error } = await supabase
+    .from("wishlist_items")
+    .insert({ user_id: user.id, product_id: productId });
+  return error ? null : true;
 }

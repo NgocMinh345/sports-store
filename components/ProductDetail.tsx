@@ -25,6 +25,39 @@ export default function ProductDetail({ product }: { product: Product }) {
   const [selectedColor, setSelectedColor] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [error, setError] = useState("");
+  // Tồn kho thật theo từng biến thể (màu + size), đọc từ /api/stock.
+  // null = chưa cấu hình database hoặc chưa tải xong → mọi size đều chọn được.
+  const [stockMap, setStockMap] = useState<Record<string, number> | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/stock?productId=${product.id}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (!alive || !d?.configured || !Array.isArray(d.variants)) return;
+        const map: Record<string, number> = {};
+        for (const v of d.variants as { color: string; size: string; stock: number }[]) {
+          map[`${v.color}__${v.size}`] = v.stock;
+        }
+        setStockMap(map);
+      })
+      .catch(() => {
+        // Không đọc được kho thì vẫn cho mua như cũ.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [product.id]);
+
+  /** Số lượng còn lại của 1 size (theo màu đã chọn; chưa chọn màu thì lấy max các màu). */
+  const sizeStock = (size: string): number | null => {
+    if (!stockMap) return null;
+    if (selectedColor) return stockMap[`${selectedColor}__${size}`] ?? 0;
+    return product.colors.reduce(
+      (max, c) => Math.max(max, stockMap[`${c}__${size}`] ?? 0),
+      0
+    );
+  };
 
   // Ghi lượt xem để hiện mục "Đã xem gần đây" ở trang chủ
   useEffect(() => {
@@ -39,6 +72,14 @@ export default function ProductDetail({ product }: { product: Product }) {
     );
   };
 
+  /** Số lượng tối đa cho phép mua của biến thể đang chọn (theo kho thật). */
+  const selectedStock =
+    stockMap && selectedColor && selectedSize
+      ? stockMap[`${selectedColor}__${selectedSize}`] ?? 0
+      : null;
+  const maxQty =
+    selectedStock === null ? 99 : Math.max(1, Math.min(99, selectedStock));
+
   const discount = discountPercent(product);
   const related = PRODUCTS.filter(
     (p) => p.category === product.category && p.id !== product.id
@@ -51,6 +92,17 @@ export default function ProductDetail({ product }: { product: Product }) {
     }
     if (!selectedColor) {
       setError("Vui lòng chọn màu trước khi thêm vào giỏ.");
+      return;
+    }
+    const stock = stockMap
+      ? stockMap[`${selectedColor}__${selectedSize}`] ?? 0
+      : null;
+    if (stock !== null && quantity > stock) {
+      setError(
+        stock === 0
+          ? "Biến thể này đã hết hàng. Vui lòng chọn màu/size khác."
+          : `Biến thể này chỉ còn ${stock} món trong kho. Vui lòng giảm số lượng.`
+      );
       return;
     }
     setError("");
@@ -174,19 +226,27 @@ export default function ProductDetail({ product }: { product: Product }) {
               </span>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
-              {product.sizes.map((size) => (
-                <button
-                  key={size}
-                  onClick={() => setSelectedSize(size)}
-                  className={`min-w-12 rounded-xl border px-3 py-2.5 text-sm font-bold transition-colors ${
-                    selectedSize === size
-                      ? "border-brand bg-brand text-white"
-                      : "border-neutral-300 hover:border-ink"
-                  }`}
-                >
-                  {size}
-                </button>
-              ))}
+              {product.sizes.map((size) => {
+                const stock = sizeStock(size);
+                const outOfStock = stock !== null && stock === 0;
+                return (
+                  <button
+                    key={size}
+                    onClick={() => setSelectedSize(size)}
+                    disabled={outOfStock}
+                    title={outOfStock ? "Hết hàng" : undefined}
+                    className={`min-w-12 rounded-xl border px-3 py-2.5 text-sm font-bold transition-colors ${
+                      outOfStock
+                        ? "cursor-not-allowed border-neutral-200 bg-neutral-100 text-neutral-400 line-through"
+                        : selectedSize === size
+                          ? "border-brand bg-brand text-white"
+                          : "border-neutral-300 hover:border-ink"
+                    }`}
+                  >
+                    {size}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -202,7 +262,7 @@ export default function ProductDetail({ product }: { product: Product }) {
               </button>
               <span className="w-8 text-center font-bold">{quantity}</span>
               <button
-                onClick={() => setQuantity((q) => Math.min(99, q + 1))}
+                onClick={() => setQuantity((q) => Math.min(maxQty, q + 1))}
                 className="px-4 py-3 text-lg font-bold"
                 aria-label="Tăng số lượng"
               >

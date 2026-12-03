@@ -1,10 +1,15 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { loginAccount, registerAccount } from "@/lib/auth";
+import {
+  requestPasswordReset,
+  signInWithEmail,
+  signUpWithEmail,
+} from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
 
 type Mode = "login" | "register";
 
@@ -12,6 +17,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function LoginPage() {
   const router = useRouter();
+  const { user, configured } = useAuth();
   const [mode, setMode] = useState<Mode>("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -21,6 +27,11 @@ export default function LoginPage() {
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
 
+  // Đã đăng nhập thì về trang chủ.
+  useEffect(() => {
+    if (user) router.push("/");
+  }, [user, router]);
+
   const switchMode = (next: Mode) => {
     setMode(next);
     setError("");
@@ -28,7 +39,22 @@ export default function LoginPage() {
     setPassword("");
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleForgotPassword = async () => {
+    if (!EMAIL_RE.test(email.trim())) {
+      setError("Nhập email vào ô trên rồi bấm “Quên mật khẩu?” để nhận link đặt lại.");
+      return;
+    }
+    setLoading(true);
+    const result = await requestPasswordReset(email.trim());
+    setLoading(false);
+    if (!result.ok) {
+      setError(result.error ?? "Không gửi được email đặt lại mật khẩu.");
+      return;
+    }
+    setNotice("Đã gửi link đặt lại mật khẩu vào email của bạn. Hãy kiểm tra hộp thư.");
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError("");
     setNotice("");
@@ -47,36 +73,32 @@ export default function LoginPage() {
     }
 
     setLoading(true);
-    // Giả lập độ trễ mạng như gọi API thật
-    window.setTimeout(() => {
+    if (mode === "register") {
+      const result = await signUpWithEmail(name.trim(), email.trim(), password);
       setLoading(false);
-      if (mode === "register") {
-        const result = registerAccount(
-          name.trim(),
-          email.trim(),
-          password
-        );
-        if (!result.ok) {
-          setError(result.error ?? "Đăng ký thất bại. Vui lòng thử lại.");
-          return;
-        }
-        // Đăng ký xong chuyển sang tab đăng nhập để đăng nhập
-        // bằng đúng email + mật khẩu vừa tạo.
+      if (!result.ok) {
+        setError(result.error ?? "Đăng ký thất bại. Vui lòng thử lại.");
+        return;
+      }
+      if (result.needsConfirmation) {
         setMode("login");
         setPassword("");
         setNotice(
-          "Đăng ký thành công! Hãy đăng nhập bằng email và mật khẩu vừa tạo."
+          "Đăng ký thành công! Hãy mở email để xác nhận tài khoản rồi đăng nhập."
         );
         return;
       }
-
-      const result = loginAccount(email.trim(), password);
-      if (!result.ok) {
-        setError(result.error ?? "Đăng nhập thất bại. Vui lòng thử lại.");
-        return;
-      }
       router.push("/");
-    }, 600);
+      return;
+    }
+
+    const result = await signInWithEmail(email.trim(), password);
+    setLoading(false);
+    if (!result.ok) {
+      setError(result.error ?? "Đăng nhập thất bại. Vui lòng thử lại.");
+      return;
+    }
+    router.push("/");
   };
 
   return (
@@ -90,6 +112,13 @@ export default function LoginPage() {
         <p className="text-center text-2xl font-black italic">
           VELO<span className="text-brand">CITY</span>
         </p>
+
+        {!configured && (
+          <p className="mt-5 rounded-lg bg-amber-50 px-3 py-2 text-center text-sm font-semibold text-amber-700">
+            Chưa cấu hình database — đăng nhập sẽ không hoạt động cho tới khi
+            điền biến môi trường Supabase (xem DYNAMIC_SETUP.md).
+          </p>
+        )}
 
         {/* Chuyển tab Đăng nhập / Đăng ký */}
         <div className="mt-6 grid grid-cols-2 gap-1 rounded-full bg-neutral-100 p-1">
@@ -185,6 +214,19 @@ export default function LoginPage() {
             </div>
           </div>
 
+          {mode === "login" && (
+            <p className="text-right">
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                disabled={loading}
+                className="text-xs font-bold text-brand hover:underline disabled:opacity-60"
+              >
+                Quên mật khẩu?
+              </button>
+            </p>
+          )}
+
           {notice && (
             <p className="rounded-lg bg-green-50 px-3 py-2 text-sm font-semibold text-green-700">
               {notice}
@@ -212,8 +254,8 @@ export default function LoginPage() {
         </form>
 
         <p className="mt-5 text-center text-xs leading-relaxed text-ink-muted">
-          Bản demo frontend — tài khoản và phiên đăng nhập chỉ lưu trên trình
-          duyệt của bạn (localStorage), không gửi lên máy chủ nào.
+          Tài khoản thật lưu trên máy chủ (Supabase Auth) — đăng nhập ở máy
+          nào cũng thấy đơn hàng và yêu thích của bạn.
         </p>
         <p className="mt-2 text-center text-sm">
           {mode === "login" ? "Chưa có tài khoản? " : "Đã có tài khoản? "}

@@ -1,33 +1,41 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import ProductCard from "@/components/ProductCard";
 import { useAuth } from "@/lib/auth-context";
 import { useWishlist } from "@/lib/wishlist-context";
-import { AUTH_EVENT, getSession } from "@/lib/auth";
 import { getProductById, type Product } from "@/lib/data";
 
 export default function WishlistPage() {
-  const { requireAuth } = useAuth();
+  const { user, loading, configured, requireAuth } = useAuth();
   const { ids, toggle } = useWishlist();
-  const [loggedIn, setLoggedIn] = useState(false);
-
-  const load = useCallback(() => {
-    setLoggedIn(Boolean(getSession()));
-  }, []);
-
-  useEffect(() => {
-    load();
-    window.addEventListener(AUTH_EVENT, load);
-    return () => window.removeEventListener(AUTH_EVENT, load);
-  }, [load]);
 
   const products = ids
     .map((id) => getProductById(id))
     .filter((p): p is Product => Boolean(p));
 
-  if (!loggedIn) {
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-20 text-center sm:px-6">
+        <p className="text-sm text-ink-muted">Đang tải...</p>
+      </div>
+    );
+  }
+
+  if (!configured) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-20 text-center sm:px-6">
+        <span className="text-6xl">♥</span>
+        <h1 className="mt-6 text-3xl font-black">Sản phẩm yêu thích</h1>
+        <p className="mt-3 text-ink-muted">
+          Chưa cấu hình database — yêu thích sẽ lưu vào tài khoản của bạn sau
+          khi làm theo hướng dẫn trong DYNAMIC_SETUP.md.
+        </p>
+      </div>
+    );
+  }
+
+  if (!user) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-20 text-center sm:px-6">
         <span className="text-6xl">♥</span>
@@ -37,7 +45,7 @@ export default function WishlistPage() {
         </p>
         <button
           onClick={() =>
-            requireAuth("Đăng nhập để xem sản phẩm yêu thích", load)
+            requireAuth("Đăng nhập để xem sản phẩm yêu thích", () => {})
           }
           className="mt-8 inline-block rounded-full bg-brand px-8 py-3.5 text-sm font-bold text-white transition-colors hover:bg-brand-dark"
         >

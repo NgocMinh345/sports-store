@@ -8,11 +8,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AUTH_EVENT, getSession } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
 import {
-  WISHLIST_EVENT,
-  getWishlist,
-  toggleWishlist as toggleStored,
+  getWishlistIds,
+  toggleWishlistInDb,
 } from "@/lib/wishlist";
 
 interface WishlistContextValue {
@@ -25,30 +24,34 @@ interface WishlistContextValue {
 const WishlistContext = createContext<WishlistContextValue | null>(null);
 
 export function WishlistProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
   const [ids, setIds] = useState<string[]>([]);
 
-  const reload = useCallback(() => {
-    const email = getSession()?.email;
-    setIds(email ? getWishlist(email) : []);
-  }, []);
-
   useEffect(() => {
-    reload();
-    window.addEventListener(AUTH_EVENT, reload);
-    window.addEventListener(WISHLIST_EVENT, reload);
+    if (!user) {
+      setIds([]);
+      return;
+    }
+    let alive = true;
+    void getWishlistIds().then((list) => {
+      if (alive) setIds(list);
+    });
     return () => {
-      window.removeEventListener(AUTH_EVENT, reload);
-      window.removeEventListener(WISHLIST_EVENT, reload);
+      alive = false;
     };
-  }, [reload]);
+  }, [user]);
 
   const toggle = useCallback((productId: string) => {
-    const email = getSession()?.email;
-    if (!email) return;
-    toggleStored(email, productId);
-    // reload chạy qua WISHLIST_EVENT; cập nhật ngay cho mượt
-    setIds(getWishlist(email));
-  }, []);
+    if (!user) return;
+    void toggleWishlistInDb(productId).then((next) => {
+      if (next === null) return;
+      setIds((prev) =>
+        next
+          ? [...prev, productId]
+          : prev.filter((id) => id !== productId)
+      );
+    });
+  }, [user]);
 
   const value: WishlistContextValue = {
     ids,

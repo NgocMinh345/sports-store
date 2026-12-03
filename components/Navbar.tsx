@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useCart } from "@/lib/cart-context";
 import { useWishlist } from "@/lib/wishlist-context";
-import { AUTH_EVENT, getSession, logout } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
 
 const NAV_LINKS = [
   { href: "/", label: "Trang chủ" },
@@ -19,11 +19,11 @@ const NAV_LINKS = [
 export default function Navbar() {
   const { count, openDrawer } = useCart();
   const { count: wishlistCount } = useWishlist();
+  const { user, isAdmin, signOut } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [user, setUser] = useState<string | null>(null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -32,20 +32,11 @@ export default function Navbar() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  useEffect(() => {
-    const readUser = () => {
-      setUser(getSession()?.name ?? null);
-    };
-    readUser();
-    window.addEventListener(AUTH_EVENT, readUser);
-    return () => window.removeEventListener(AUTH_EVENT, readUser);
-  }, [pathname]);
-
   const handleLogout = () => {
-    logout();
-    setUser(null);
-    setMenuOpen(false);
-    router.push("/");
+    void signOut().then(() => {
+      setMenuOpen(false);
+      router.push("/");
+    });
   };
 
   return (
@@ -91,7 +82,7 @@ export default function Navbar() {
           {user ? (
             <div className="flex items-center gap-2">
               <span className="hidden text-sm font-semibold sm:inline">
-                Xin chào, {user}
+                Xin chào, {user.name}
               </span>
               <Link
                 href="/orders"
@@ -99,6 +90,14 @@ export default function Navbar() {
               >
                 Đơn hàng
               </Link>
+              {isAdmin && (
+                <Link
+                  href="/admin"
+                  className="hidden rounded-full border border-brand bg-red-50 px-4 py-2 text-sm font-semibold text-brand transition-colors hover:bg-brand hover:text-white sm:block"
+                >
+                  Quản trị
+                </Link>
+              )}
               <button
                 onClick={handleLogout}
                 className="rounded-full bg-brand px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-brand-dark"
@@ -237,6 +236,17 @@ export default function Navbar() {
                     Sản phẩm yêu thích
                   </Link>
                 </li>
+                {isAdmin && (
+                  <li className="border-b border-neutral-100">
+                    <Link
+                      href="/admin"
+                      onClick={() => setMenuOpen(false)}
+                      className="block px-6 py-3 text-sm font-semibold text-brand"
+                    >
+                      Quản trị
+                    </Link>
+                  </li>
+                )}
               </>
             )}
             {user && (
@@ -245,7 +255,7 @@ export default function Navbar() {
                   onClick={handleLogout}
                   className="block w-full px-6 py-3 text-left text-sm font-semibold text-brand"
                 >
-                  Đăng xuất ({user})
+                  Đăng xuất ({user.name})
                 </button>
               </li>
             )}

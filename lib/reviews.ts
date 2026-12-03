@@ -1,7 +1,12 @@
-// Đánh giá sản phẩm do người dùng tự viết, lưu localStorage theo id sản phẩm.
+// Đánh giá sản phẩm — lưu trong bảng reviews (database thật).
 // KHÔNG sinh review giả: chỉ hiển thị đánh giá người dùng đã viết;
 // điểm rating gốc của sản phẩm vẫn lấy từ lib/data.ts.
-import { getSession } from "@/lib/auth";
+// Mỗi user chỉ có 1 đánh giá / sản phẩm (unique ở DB); viết lại sẽ cập nhật.
+
+import {
+  getSupabaseBrowserClient,
+  isSupabaseConfigured,
+} from "@/lib/supabase/client";
 
 export interface UserReview {
   name: string;
@@ -11,48 +16,63 @@ export interface UserReview {
   createdAt: string; // ISO string
 }
 
-const REVIEWS_KEY = "velocity-reviews";
-
-function readAll(): Record<string, UserReview[]> {
-  try {
-    const raw = localStorage.getItem(REVIEWS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, UserReview[]>;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
+export function isReviewsConfigured(): boolean {
+  return isSupabaseConfigured();
 }
 
-export function getReviews(productId: string): UserReview[] {
-  const list = readAll()[productId];
-  return Array.isArray(list) ? list : [];
+export async function getReviews(productId: string): Promise<UserReview[]> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from("reviews")
+    .select("user_name, rating, content, created_at")
+    .eq("product_id", productId)
+    .order("created_at", { ascending: false });
+  if (error || !data) return [];
+  return data.map((row) => ({
+    name: row.user_name as string,
+    email: "",
+    rating: row.rating as number,
+    text: row.content as string,
+    createdAt: row.created_at as string,
+  }));
 }
 
-export function addReview(
+export async function addReview(
   productId: string,
   rating: number,
   text: string
-): UserReview | null {
-  const user = getSession();
+): Promise<UserReview | null> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return null;
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) return null;
-  const review: UserReview = {
-    name: user.name,
-    email: user.email,
+
+  const name =
+    (user.user_metadata?.display_name as string | undefined) ||
+    user.email?.split("@")[0] ||
+    "Khách hàng";
+
+  const { error } = await supabase.from("reviews").upsert(
+    {
+      product_id: productId,
+      user_id: user.id,
+      user_name: name,
+      rating,
+      content: text.trim(),
+    },
+    { onConflict: "product_id,user_id" }
+  );
+  if (error) return null;
+  return {
+    name,
+    email: user.email ?? "",
     rating,
     text: text.trim(),
     createdAt: new Date().toISOString(),
   };
-  const all = readAll();
-  const list = getReviews(productId);
-  list.unshift(review);
-  all[productId] = list;
-  try {
-    localStorage.setItem(REVIEWS_KEY, JSON.stringify(all));
-  } catch {
-    // localStorage bị chặn thì bỏ qua
-  }
-  return review;
 }
 
 /**
