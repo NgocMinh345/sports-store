@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import ProductCard from "@/components/ProductCard";
+import Reviews from "@/components/Reviews";
 import { useCart } from "@/lib/cart-context";
 import { useAuth } from "@/lib/auth-context";
+import { useWishlist } from "@/lib/wishlist-context";
+import { recordView } from "@/lib/recently-viewed";
 import {
   discountPercent,
   formatPrice,
@@ -17,10 +20,24 @@ import {
 export default function ProductDetail({ product }: { product: Product }) {
   const { addItem } = useCart();
   const { requireAuth } = useAuth();
+  const { isWishlisted, toggle } = useWishlist();
   const [selectedSize, setSelectedSize] = useState<string | null>(null);
   const [selectedColor, setSelectedColor] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [error, setError] = useState("");
+
+  // Ghi lượt xem để hiện mục "Đã xem gần đây" ở trang chủ
+  useEffect(() => {
+    recordView(product.id);
+  }, [product.id]);
+
+  const wished = isWishlisted(product.id);
+
+  const handleWishlist = () => {
+    requireAuth("Đăng nhập để lưu sản phẩm yêu thích", () =>
+      toggle(product.id)
+    );
+  };
 
   const discount = discountPercent(product);
   const related = PRODUCTS.filter(
@@ -198,6 +215,18 @@ export default function ProductDetail({ product }: { product: Product }) {
             >
               Thêm vào giỏ
             </button>
+            <button
+              onClick={handleWishlist}
+              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full border text-xl transition-transform hover:scale-105 ${
+                wished
+                  ? "border-brand bg-brand text-white"
+                  : "border-neutral-300 text-ink hover:border-brand hover:text-brand"
+              }`}
+              aria-label={wished ? `Bỏ thích ${product.name}` : `Thích ${product.name}`}
+              aria-pressed={wished}
+            >
+              {wished ? "♥" : "♡"}
+            </button>
           </div>
 
           {error && (
@@ -213,6 +242,9 @@ export default function ProductDetail({ product }: { product: Product }) {
           </ul>
         </motion.div>
       </div>
+
+      {/* Đánh giá sản phẩm */}
+      <Reviews product={product} />
 
       {/* Sản phẩm liên quan */}
       {related.length > 0 && (

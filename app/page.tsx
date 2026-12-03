@@ -4,6 +4,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import Hero from "@/components/Hero";
 import ProductCard from "@/components/ProductCard";
+import RecentlyViewed from "@/components/RecentlyViewed";
 import { CATEGORIES, PRODUCTS } from "@/lib/data";
 
 const BENEFITS = [
@@ -129,6 +130,9 @@ export default function HomePage() {
           </Link>
         </motion.div>
       </section>
+
+      {/* Đã xem gần đây */}
+      <RecentlyViewed />
 
       {/* Lợi ích */}
       <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">

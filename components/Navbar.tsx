@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useCart } from "@/lib/cart-context";
+import { useWishlist } from "@/lib/wishlist-context";
 import { AUTH_EVENT, getSession, logout } from "@/lib/auth";
 
 const NAV_LINKS = [
@@ -17,6 +18,7 @@ const NAV_LINKS = [
 
 export default function Navbar() {
   const { count, openDrawer } = useCart();
+  const { count: wishlistCount } = useWishlist();
   const pathname = usePathname();
   const router = useRouter();
   const [scrolled, setScrolled] = useState(false);
@@ -91,6 +93,12 @@ export default function Navbar() {
               <span className="hidden text-sm font-semibold sm:inline">
                 Xin chào, {user}
               </span>
+              <Link
+                href="/orders"
+                className="hidden rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold transition-colors hover:border-brand hover:text-brand sm:block"
+              >
+                Đơn hàng
+              </Link>
               <button
                 onClick={handleLogout}
                 className="rounded-full bg-brand px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-brand-dark"
@@ -106,6 +114,20 @@ export default function Navbar() {
               Đăng nhập
             </Link>
           )}
+
+          {/* Yêu thích */}
+          <Link
+            href="/wishlist"
+            className="relative flex h-10 w-10 items-center justify-center rounded-full border border-neutral-300 text-lg transition-colors hover:border-brand hover:text-brand"
+            aria-label={`Sản phẩm yêu thích, ${wishlistCount} sản phẩm`}
+          >
+            ♥
+            {wishlistCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-brand px-1 text-[11px] font-bold text-white">
+                {wishlistCount}
+              </span>
+            )}
+          </Link>
 
           {/* Giỏ hàng */}
           <button
@@ -194,6 +216,28 @@ export default function Navbar() {
                   Đăng nhập
                 </Link>
               </li>
+            )}
+            {user && (
+              <>
+                <li className="border-b border-neutral-100">
+                  <Link
+                    href="/orders"
+                    onClick={() => setMenuOpen(false)}
+                    className="block px-6 py-3 text-sm font-semibold hover:text-brand"
+                  >
+                    Đơn hàng của tôi
+                  </Link>
+                </li>
+                <li className="border-b border-neutral-100">
+                  <Link
+                    href="/wishlist"
+                    onClick={() => setMenuOpen(false)}
+                    className="block px-6 py-3 text-sm font-semibold hover:text-brand"
+                  >
+                    Sản phẩm yêu thích
+                  </Link>
+                </li>
+              </>
             )}
             {user && (
               <li className="border-b border-neutral-100">

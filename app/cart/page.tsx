@@ -6,6 +6,12 @@ import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { useCart } from "@/lib/cart-context";
 import { useAuth } from "@/lib/auth-context";
+import { getSession } from "@/lib/auth";
+import {
+  generateOrderCode,
+  saveOrder,
+  type Order,
+} from "@/lib/orders";
 import { formatPrice } from "@/lib/data";
 
 const SHIPPING_FEE = 30000;
@@ -30,11 +36,6 @@ const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   cod: "COD — Thanh toán khi nhận hàng",
 };
 
-const generateOrderCode = () => {
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  return `VL${Date.now().toString().slice(-6)}${rand}`;
-};
-
 export default function CartPage() {
   const { items, subtotal, updateQuantity, removeItem, clearCart } = useCart();
   const { requireAuth } = useAuth();
@@ -46,6 +47,8 @@ export default function CartPage() {
   const [orderCode, setOrderCode] = useState("");
   const [paidTotal, setPaidTotal] = useState(0);
   const [paidMethod, setPaidMethod] = useState<PaymentMethod>("cod");
+  // Đơn chờ lưu: QR lưu khi bấm "Tôi đã chuyển khoản", COD lưu ngay.
+  const [pendingOrder, setPendingOrder] = useState<Order | null>(null);
 
   const shipping =
     subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0 ? 0 : SHIPPING_FEE;
@@ -74,18 +77,44 @@ export default function CartPage() {
     setOrderCode(code);
     setPaidTotal(total);
     setPaidMethod(paymentMethod);
+    // Chụp nhanh đơn hàng trước khi giỏ bị làm trống, để lưu vào
+    // lịch sử đơn hàng (localStorage, theo email đang đăng nhập).
+    const order: Order = {
+      id: code,
+      email: getSession()?.email ?? "",
+      createdAt: new Date().toISOString(),
+      items: items.map((i) => ({
+        productId: i.product.id,
+        name: i.product.name,
+        color: i.color,
+        size: i.size,
+        quantity: i.quantity,
+        price: i.product.price,
+        image: i.product.image,
+      })),
+      subtotal,
+      discount,
+      shipping,
+      total,
+      method: paymentMethod,
+      status: paymentMethod === "cod" ? "Đã đặt" : "Đã thanh toán",
+    };
+    setPendingOrder(order);
     if (paymentMethod === "cod") {
-      // COD: đặt hàng ngay, không cần quét mã
+      // COD: đặt hàng ngay, lưu đơn rồi làm trống giỏ
+      saveOrder(order);
       setCheckoutStep("done");
       clearCart();
     } else {
-      // MoMo / ZaloPay: sang bước quét mã QR
+      // MoMo / ZaloPay: sang bước quét mã QR, lưu đơn khi người dùng
+      // bấm "Tôi đã chuyển khoản"
       setCheckoutStep("qr");
     }
   };
 
   const confirmQrPayment = () => {
     // Người dùng xác nhận đã chuyển khoản sau khi quét mã
+    if (pendingOrder) saveOrder(pendingOrder);
     setCheckoutStep("done");
     clearCart();
   };
@@ -179,8 +208,9 @@ export default function CartPage() {
           <h1 className="mt-6 text-3xl font-black">Đặt hàng thành công!</h1>
           <p className="mt-3 text-ink-muted">
             Cảm ơn bạn đã mua sắm tại VELOCITY. Đây là bản demo nên đơn hàng
-            không được gửi đi thật — nhưng giỏ hàng của bạn đã được làm trống
-            như một đơn hàng thật.
+            không được gửi đi thật — nhưng đơn đã được lưu vào lịch sử đơn
+            hàng trên trình duyệt của bạn, và giỏ hàng đã được làm trống như
+            một đơn hàng thật.
           </p>
 
           <div className="mx-auto mt-6 max-w-sm space-y-2 rounded-2xl border border-neutral-100 bg-white p-5 text-left text-sm shadow-card">
@@ -211,12 +241,20 @@ export default function CartPage() {
             )}
           </div>
 
-          <Link
-            href="/products"
-            className="mt-8 inline-block rounded-full bg-ink px-8 py-3.5 text-sm font-bold text-white transition-colors hover:bg-brand"
-          >
-            Tiếp tục mua sắm
-          </Link>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href="/orders"
+              className="inline-block rounded-full bg-brand px-8 py-3.5 text-sm font-bold text-white transition-colors hover:bg-brand-dark"
+            >
+              Xem lịch sử đơn hàng
+            </Link>
+            <Link
+              href="/products"
+              className="inline-block rounded-full bg-ink px-8 py-3.5 text-sm font-bold text-white transition-colors hover:bg-brand"
+            >
+              Tiếp tục mua sắm
+            </Link>
+          </div>
         </motion.div>
       </div>
     );

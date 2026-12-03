@@ -24,6 +24,23 @@ function ProductsContent() {
   const [category, setCategory] = useState<Category | "all">(initialCategory);
   const [sort, setSort] = useState<SortKey>("featured");
   const [query, setQuery] = useState("");
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+
+  const hasActiveFilters =
+    category !== "all" ||
+    query.trim() !== "" ||
+    minPrice !== "" ||
+    maxPrice !== "" ||
+    sort !== "featured";
+
+  const clearFilters = () => {
+    setCategory("all");
+    setQuery("");
+    setMinPrice("");
+    setMaxPrice("");
+    setSort("featured");
+  };
 
   const filtered = useMemo(() => {
     let list = [...PRODUCTS];
@@ -38,6 +55,14 @@ function ProductsContent() {
           p.categoryLabel.toLowerCase().includes(q) ||
           p.description.toLowerCase().includes(q)
       );
+    }
+    const min = minPrice.trim() === "" ? null : Number(minPrice);
+    const max = maxPrice.trim() === "" ? null : Number(maxPrice);
+    if (min !== null && !Number.isNaN(min)) {
+      list = list.filter((p) => p.price >= min);
+    }
+    if (max !== null && !Number.isNaN(max)) {
+      list = list.filter((p) => p.price <= max);
     }
     switch (sort) {
       case "price-asc":
@@ -55,7 +80,7 @@ function ProductsContent() {
         );
     }
     return list;
-  }, [category, sort, query]);
+  }, [category, sort, query, minPrice, maxPrice]);
 
   return (
     <>
@@ -105,6 +130,40 @@ function ProductsContent() {
             ))}
           </select>
         </div>
+      </div>
+
+      {/* Lọc theo giá */}
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <span className="text-sm font-bold">Khoảng giá:</span>
+        <input
+          type="number"
+          inputMode="numeric"
+          min={0}
+          value={minPrice}
+          onChange={(e) => setMinPrice(e.target.value)}
+          placeholder="Giá từ (₫)"
+          className="w-36 rounded-full border border-neutral-300 px-4 py-2.5 text-sm outline-none placeholder:text-neutral-500 focus:border-brand"
+          aria-label="Giá tối thiểu"
+        />
+        <span className="text-sm text-ink-muted">—</span>
+        <input
+          type="number"
+          inputMode="numeric"
+          min={0}
+          value={maxPrice}
+          onChange={(e) => setMaxPrice(e.target.value)}
+          placeholder="đến (₫)"
+          className="w-36 rounded-full border border-neutral-300 px-4 py-2.5 text-sm outline-none placeholder:text-neutral-500 focus:border-brand"
+          aria-label="Giá tối đa"
+        />
+        {hasActiveFilters && (
+          <button
+            onClick={clearFilters}
+            className="rounded-full border border-brand px-4 py-2.5 text-sm font-bold text-brand transition-colors hover:bg-brand hover:text-white"
+          >
+            Xóa lọc
+          </button>
+        )}
       </div>
 
       {/* Lưới sản phẩm */}

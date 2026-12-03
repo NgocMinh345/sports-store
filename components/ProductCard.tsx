@@ -3,6 +3,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
+import { useAuth } from "@/lib/auth-context";
+import { useWishlist } from "@/lib/wishlist-context";
 import { discountPercent, formatPrice, type Product } from "@/lib/data";
 
 interface Props {
@@ -12,6 +14,17 @@ interface Props {
 
 export default function ProductCard({ product, index = 0 }: Props) {
   const discount = discountPercent(product);
+  const { requireAuth } = useAuth();
+  const { isWishlisted, toggle } = useWishlist();
+  const wished = isWishlisted(product.id);
+
+  const handleWishlist = () => {
+    // Chưa đăng nhập thì mở modal đăng nhập; đăng nhập xong sẽ tự
+    // lưu/bỏ lưu món vừa bấm.
+    requireAuth("Đăng nhập để lưu sản phẩm yêu thích", () =>
+      toggle(product.id)
+    );
+  };
 
   return (
     <motion.article
@@ -19,7 +32,7 @@ export default function ProductCard({ product, index = 0 }: Props) {
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "-40px" }}
       transition={{ duration: 0.4, delay: (index % 4) * 0.08 }}
-      className="group flex flex-col overflow-hidden rounded-2xl bg-white shadow-card transition-shadow duration-300 hover:shadow-card-hover"
+      className="group relative flex flex-col overflow-hidden rounded-2xl bg-white shadow-card transition-shadow duration-300 hover:shadow-card-hover"
     >
       <Link href={`/products/${product.id}`} className="relative block overflow-hidden">
         <div className="relative aspect-square w-full bg-neutral-100">
@@ -42,6 +55,18 @@ export default function ProductCard({ product, index = 0 }: Props) {
           </span>
         )}
       </Link>
+
+      {/* Nút yêu thích — nằm ngoài Link ảnh để bấm không chuyển trang */}
+      <button
+        onClick={handleWishlist}
+        className={`absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full text-lg shadow transition-transform hover:scale-110 ${
+          wished ? "bg-brand text-white" : "bg-white/90 text-ink hover:text-brand"
+        }`}
+        aria-label={wished ? `Bỏ thích ${product.name}` : `Thích ${product.name}`}
+        aria-pressed={wished}
+      >
+        {wished ? "♥" : "♡"}
+      </button>
 
       <div className="flex flex-1 flex-col p-4">
         <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
