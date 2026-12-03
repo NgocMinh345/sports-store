@@ -40,9 +40,6 @@ export default function HomePage() {
       <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
         <div className="flex items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-brand">
-              Danh mục
-            </p>
             <h2 className="mt-1 text-2xl font-black sm:text-3xl">
               Mua sắm theo danh mục
             </h2>
@@ -89,9 +86,6 @@ export default function HomePage() {
         <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
           <div className="flex items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-bold uppercase tracking-widest text-brand">
-                Được yêu thích nhất
-              </p>
               <h2 className="mt-1 text-2xl font-black sm:text-3xl">
                 Sản phẩm nổi bật
               </h2>
@@ -121,13 +115,10 @@ export default function HomePage() {
           transition={{ duration: 0.5 }}
           className="relative overflow-hidden rounded-3xl bg-brand px-6 py-14 text-center text-white sm:px-12"
         >
-          <p className="text-xs font-bold uppercase tracking-widest">
-            Ưu đãi có hạn
-          </p>
           <h2 className="mx-auto mt-3 max-w-2xl text-3xl font-black italic sm:text-4xl">
             GIẢM ĐẾN 25% — BỘ SƯU TẬP VELOCITY PRO
           </h2>
-          <p className="mx-auto mt-3 max-w-xl text-sm text-white/90 sm:text-base">
+          <p className="mx-auto mt-3 max-w-xl text-sm text-white sm:text-base">
             Nhập mã VELOCITY10 khi thanh toán. Áp dụng đến hết 31/12/2026.
           </p>
           <Link

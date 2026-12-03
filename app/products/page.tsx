@@ -59,9 +59,6 @@ function ProductsContent() {
 
   return (
     <>
-      <p className="text-xs font-bold uppercase tracking-widest text-brand">
-        Cửa hàng
-      </p>
       <h1 className="mt-1 text-3xl font-black sm:text-4xl">Tất cả sản phẩm</h1>
       <p className="mt-2 text-sm text-ink-muted">
         {filtered.length} sản phẩm — giày chạy, bóng rổ, quần áo và phụ kiện
@@ -92,7 +89,7 @@ function ProductsContent() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Tìm sản phẩm..."
-            className="w-full rounded-full border border-neutral-300 px-4 py-2.5 text-sm outline-none focus:border-brand sm:w-56"
+            className="w-full rounded-full border border-neutral-300 px-4 py-2.5 text-sm outline-none placeholder:text-neutral-500 focus:border-brand sm:w-56"
             aria-label="Tìm sản phẩm"
           />
           <select

@@ -90,9 +90,6 @@ export default function ProductDetailPage({
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.5, delay: 0.1 }}
         >
-          <span className="text-xs font-bold uppercase tracking-widest text-brand">
-            {product.categoryLabel}
-          </span>
           <h1 className="mt-2 text-3xl font-black leading-tight sm:text-4xl">
             {product.name}
           </h1>

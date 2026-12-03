@@ -48,9 +48,9 @@ export default function ProductCard({ product, index = 0 }: Props) {
           {product.categoryLabel}
         </span>
         <Link href={`/products/${product.id}`}>
-          <h3 className="mt-1 line-clamp-2 text-base font-bold leading-snug transition-colors group-hover:text-brand">
+          <h2 className="mt-1 line-clamp-2 text-base font-bold leading-snug transition-colors group-hover:text-brand">
             {product.name}
-          </h3>
+          </h2>
         </Link>
 
         <div className="mt-2 flex items-center gap-1 text-sm">
